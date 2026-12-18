@@ -1165,3 +1165,326 @@ task.spawn(function()
         task.wait(2)
     end
 end)
+
+-- ============================================================
+-- ARG SPOOF · safe
+-- ============================================================
+local MULT_PROB_KEYS = {
+    "luck", "chance", "rate", "prob", "probability",
+    "percentage", "dropchance", "droprate", "luckchance", "winchance",
+}
+local MULT_FACTOR_KEYS = {
+    "multiplier", "boost", "bonus", "mult", "luckmult", "luckboost",
+    "luckbonus", "xpboost", "xpmult", "coinmult", "framemult",
+}
+
+local function findMatch(name, keys)
+    local n = string.lower(name)
+    for _, k in ipairs(keys) do
+        if string.find(n, k, 1, true) then return true end
+    end
+    return false
+end
+
+-- only pure multiplier tables are touched.
+-- any foreign key (stage, itemid, playerid, banner, index...) means skip entirely.
+local function isPureMultTable(t)
+    local count = 0
+    for k, v in pairs(t) do
+        count = count + 1
+        if count > 4 then return false end
+        if typeof(k) ~= "string" then return false end
+        if typeof(v) ~= "number" then return false end
+        if not (findMatch(k, MULT_PROB_KEYS) or findMatch(k, MULT_FACTOR_KEYS)) then
+            return false
+        end
+    end
+    return count > 0
+end
+
+local function spoofArgs(args)
+    local out = {}
+    for i = 1, #args do out[i] = args[i] end
+
+    for i = 1, #out do
+        local v = out[i]
+        if typeof(v) == "table" and isPureMultTable(v) then
+            local copy = {}
+            for k, val in pairs(v) do
+                local boosted
+                if findMatch(k, MULT_PROB_KEYS) then
+                    boosted = math.min(val * 5, 1)      -- cap at 100%
+                else
+                    boosted = math.min(val * 5, 10)     -- cap at 10x
+                end
+                if boosted < val then boosted = val end
+                copy[k] = boosted
+            end
+            out[i] = copy
+        end
+    end
+
+    return out
+end
+
+local function installNamecall()
+    if not hookmetamethod_ or not getnamecallmethod_ then return end
+
+    local ok = pcall(function()
+        oldNamecall = hookmetamethod_(game, "__namecall", newcclosure(function(self, ...)
+            local method = getnamecallmethod_()
+            local callerOk = checkcaller_ and checkcaller_() or false
+
+            if not callerOk and (method == "FireServer" or method == "InvokeServer") then
+                local kind = kindOf(self)
+
+                if kind and State[kind] and State[kind].on then
+                    local args = { ... }
+
+                    -- armed even on empty-args pings, so reroll can start
+                    State[kind].armed = true
+                    State[kind].remote = self
+
+                    if #args == 0 then
+                        return oldNamecall(self, ...)
+                    end
+
+                    if inTutorial() or os.clock() < State.tutorialLockedUntil then
+                        State[kind].lastArgs = args
+                        return oldNamecall(self, ...)
+                    end
+
+                    local spoofed = spoofArgs(args)
+                    State[kind].lastArgs = spoofed
+                    return oldNamecall(self, table.unpack(spoofed))
+                end
+            end
+
+            return oldNamecall(self, ...)
+        end))
+    end)
+
+    namecallLive = ok
+end
+
+-- only names that are unambiguously onboarding.
+-- "guide"/"story"/"quest"/"dialog"/"starter" all appear in normal game UI. don't block them.
+local TUTORIAL_KEYS = {
+    "tutorial", "onboarding", "tutorialstep", "tutorialstage", "newplayertutorial",
+}
+
+-- ============================================================
+-- FLOATING RESTORE BUTTON · Jin Mori
+-- ============================================================
+local FLOAT_SIZE = 56
+local JIN_MORI_IMAGE_ID = ""   -- FILL: paste a decal id if the scan misses
+
+local function findJinMoriAsset()
+    if JIN_MORI_IMAGE_ID ~= "" then
+        return "rbxassetid://" .. JIN_MORI_IMAGE_ID
+    end
+    local roots = { ReplicatedStorage, game:GetService("StarterGui") }
+    for _, root in ipairs(roots) do
+        local ok, desc = pcall(function() return root:GetDescendants() end)
+        if ok and desc then
+            local n = 0
+            for _, inst in ipairs(desc) do
+                n = n + 1
+                if n > 30000 then break end
+                local lname = string.lower(inst.Name or "")
+                local jinHit = string.find(lname, "jin", 1, true) or string.find(lname, "mori", 1, true)
+                if jinHit then
+                    if inst:IsA("Decal") or inst:IsA("Texture") then
+                        if inst.Texture ~= "" then return inst.Texture end
+                    elseif inst:IsA("ImageLabel") or inst:IsA("ImageButton") then
+                        if inst.Image ~= "" then return inst.Image end
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local floatBtn = new("TextButton", {
+    Size = UDim2.new(0, FLOAT_SIZE, 0, FLOAT_SIZE),
+    Position = UDim2.new(0.5, -math.floor(FLOAT_SIZE / 2), 0.5, -math.floor(FLOAT_SIZE / 2)),
+    BackgroundColor3 = C.bar,
+    BorderSizePixel = 0,
+    AutoButtonColor = false,
+    Text = "",
+    Visible = false,
+    ZIndex = 10,
+    ClipsDescendants = true,
+}, gui)
+corner(floatBtn, FLOAT_SIZE / 2)
+stroke(floatBtn, C.accent, 2)
+
+local floatGlow = new("Frame", {
+    Size = UDim2.new(0, FLOAT_SIZE + 12, 0, FLOAT_SIZE + 12),
+    Position = UDim2.new(0, -6, 0, -6),
+    BackgroundColor3 = C.accent,
+    BackgroundTransparency = 0.82,
+    BorderSizePixel = 0,
+    Visible = false,
+    ZIndex = 9,
+}, floatBtn)
+corner(floatGlow, (FLOAT_SIZE + 12) / 2)
+
+local function buildJinMori(parent, size)
+    local hair = new("Frame", {
+        Size = UDim2.new(1, 0, 0, math.floor(size * 0.58)),
+        Position = UDim2.new(0, 0, 0, 0),
+        BackgroundColor3 = Color3.fromRGB(14, 10, 18),
+        BorderSizePixel = 0,
+    }, parent)
+    corner(hair, size * 0.35)
+
+    -- spiky fringe
+    for _, spike in ipairs({
+        { x = 0.12, w = 0.18, rot = -18 },
+        { x = 0.38, w = 0.20, rot = 6 },
+        { x = 0.62, w = 0.18, rot = -8 },
+        { x = 0.82, w = 0.16, rot = 18 },
+    }) do
+        local s = new("Frame", {
+            Size = UDim2.new(spike.w, 0, 0, math.floor(size * 0.30)),
+            Position = UDim2.new(spike.x, 0, 0, math.floor(size * 0.06)),
+            BackgroundColor3 = Color3.fromRGB(14, 10, 18),
+            BorderSizePixel = 0,
+            Rotation = spike.rot,
+        }, parent)
+        corner(s, size * 0.1)
+    end
+
+    -- face
+    local skin = new("Frame", {
+        Size = UDim2.new(0, math.floor(size * 0.70), 0, math.floor(size * 0.55)),
+        Position = UDim2.new(0.5, -math.floor(size * 0.35), 0.30, 0),
+        BackgroundColor3 = Color3.fromRGB(240, 205, 172),
+        BorderSizePixel = 0,
+    }, parent)
+    corner(skin, math.floor(size * 0.22))
+
+    -- eyes
+    for _, x in ipairs({ 0.34, 0.66 }) do
+        new("Frame", {
+            Size = UDim2.new(0, math.floor(size * 0.10), 0, math.floor(size * 0.12)),
+            Position = UDim2.new(x, -math.floor(size * 0.05), 0.56, 0),
+            BackgroundColor3 = Color3.fromRGB(16, 12, 20),
+            BorderSizePixel = 0,
+        }, parent)
+    end
+
+    -- red headband
+    new("Frame", {
+        Size = UDim2.new(0, math.floor(size * 0.72), 0, 3),
+        Position = UDim2.new(0.5, -math.floor(size * 0.36), 0.51, 0),
+        BackgroundColor3 = Color3.fromRGB(200, 42, 52),
+        BorderSizePixel = 0,
+    }, parent)
+
+    -- name tag
+    new("TextLabel", {
+        BackgroundTransparency = 1,
+        Position = UDim2.new(0, 0, 1, -12),
+        Size = UDim2.new(1, 0, 0, 10),
+        Font = Enum.Font.GothamBold,
+        Text = "JIN MORI",
+        TextColor3 = Color3.fromRGB(240, 205, 172),
+        TextSize = 7,
+        ZIndex = 3,
+    }, parent)
+end
+
+local jinAsset = findJinMoriAsset()
+if jinAsset then
+    local img = new("ImageLabel", {
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundTransparency = 1,
+        Image = jinAsset,
+        ScaleType = Enum.ScaleType.Crop,
+    }, floatBtn)
+    corner(img, FLOAT_SIZE / 2)
+    new("TextLabel", {
+        BackgroundTransparency = 1,
+        Position = UDim2.new(0, 0, 1, -12),
+        Size = UDim2.new(1, 0, 0, 10),
+        Font = Enum.Font.GothamBold,
+        Text = "JIN MORI",
+        TextColor3 = C.accent,
+        TextSize = 7,
+        ZIndex = 3,
+    }, floatBtn)
+else
+    buildJinMori(floatBtn, FLOAT_SIZE)
+end
+
+local minimized = false
+
+local function setMinimized(v)
+    minimized = v
+    main.Visible = not v
+    shadow.Visible = not v
+    floatBtn.Visible = v
+    floatGlow.Visible = v
+
+    if v then
+        local abs = main.AbsolutePosition
+        floatBtn.Position = UDim2.new(
+            0, math.clamp(abs.X + UI_W - FLOAT_SIZE, 4, vp.X - FLOAT_SIZE - 4),
+            0, math.clamp(abs.Y, 4, vp.Y - FLOAT_SIZE - 4)
+        )
+        floatBtn.Size = UDim2.new(0, 0, 0, 0)
+        TweenService:Create(floatBtn, TweenInfo.new(0.16, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+            Size = UDim2.new(0, FLOAT_SIZE, 0, FLOAT_SIZE),
+        }):Play()
+    end
+end
+
+minBtn.MouseButton1Click:Connect(function()
+    setMinimized(not minimized)
+end)
+
+closeBtn.MouseButton1Click:Connect(function()
+    State.summon.on = false
+    State.drop.on = false
+    State.summon.reroll = false
+    State.drop.reroll = false
+    State.summon.armed = false
+    State.drop.armed = false
+    removeNamecall()
+    gui:Destroy()
+end)
+
+do
+    local dragging, dragStart, startPos, moved = false, nil, nil, 0
+
+    floatBtn.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            moved = 0
+            dragStart = input.Position
+            startPos = floatBtn.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                    if moved < 8 then setMinimized(false) end
+                end
+            end)
+        end
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - dragStart
+            moved = math.abs(delta.X) + math.abs(delta.Y)
+            floatBtn.Position = UDim2.new(
+                0, math.clamp(startPos.X.Offset + delta.X, 4, vp.X - FLOAT_SIZE - 4),
+                0, math.clamp(startPos.Y.Offset + delta.Y, 4, vp.Y - FLOAT_SIZE - 4)
+            )
+        end
+    end)
+end
