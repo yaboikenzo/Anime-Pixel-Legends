@@ -1,7 +1,7 @@
 --[[
     Anime Pixel Legends · Luck Suite
     Delta Executor (Android) · graphite UI
-    -- olliE bench build
+    -- olliE bench build · v1.2 tutorial guard
 ]]
 
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -15,6 +15,7 @@ local CONFIG = {
     rerollInterval   = 0.35, -- seconds between rerolls
     rerollMax        = 400,  -- hard ceiling per run, no runaway loops
     scanCap          = 40000,-- instance ceiling during remote discovery
+    tutorialCooldown = 6,    -- seconds of silence after tutorial state clears
 }
 
 -- ============================================================
@@ -52,6 +53,7 @@ local C = {
     off     = Color3.fromRGB(42, 48, 59),
     knob    = Color3.fromRGB(255, 255, 255),
     hit     = Color3.fromRGB(255, 196, 92),
+    warn    = Color3.fromRGB(255, 130, 130),
 }
 
 -- ============================================================
@@ -124,6 +126,92 @@ local function classify(payload)
 end
 
 -- ============================================================
+-- TUTORIAL GUARD
+-- ============================================================
+-- remotes that smell like onboarding. never spoofed, never rerolled.
+local TUTORIAL_KEYS = {
+    "tutorial", "intro", "onboard", "starter", "begin", "firsttime",
+    "first_time", "newbie", "welcome", "prologue", "cinematic", "cutscene",
+    "story", "quest", "dialog", "guide", "hint", "tutorialstep", "camera",
+}
+
+local TUTORIAL_COMPLETE_ATTRS = {
+    "TutorialComplete", "TutorialDone", "HasCompletedTutorial", "FinishedTutorial",
+}
+
+local TUTORIAL_ACTIVE_ATTRS = {
+    "InTutorial", "IsTutorial", "Tutorial", "TutorialStage", "TutorialActive", "NewPlayer",
+}
+
+local function pathHasTutorial(inst)
+    local ok, full = pcall(function() return inst:GetFullName() end)
+    if not ok or not full then return false end
+    local f = string.lower(full)
+    for _, k in ipairs(TUTORIAL_KEYS) do
+        if string.find(f, k, 1, true) then return true end
+    end
+    return false
+end
+
+local function attrSaysTutorial()
+    for _, name in ipairs(TUTORIAL_COMPLETE_ATTRS) do
+        local ok, val = pcall(function() return LP:GetAttribute(name) end)
+        if ok and val == false then return true end
+    end
+
+    for _, name in ipairs(TUTORIAL_ACTIVE_ATTRS) do
+        local ok, val = pcall(function() return LP:GetAttribute(name) end)
+        if ok and val ~= nil then
+            if typeof(val) == "boolean" and val == true then return true end
+            if typeof(val) == "number" and val > 0 then return true end
+        end
+    end
+
+    for _, name in ipairs(TUTORIAL_COMPLETE_ATTRS) do
+        local obj = LP:FindFirstChild(name)
+        if obj and obj:IsA("BoolValue") and obj.Value == false then return true end
+    end
+
+    for _, name in ipairs(TUTORIAL_ACTIVE_ATTRS) do
+        local obj = LP:FindFirstChild(name)
+        if obj then
+            if obj:IsA("BoolValue") and obj.Value then return true end
+            if obj:IsA("NumberValue") and obj.Value > 0 then return true end
+            if obj:IsA("IntValue") and obj.Value > 0 then return true end
+            if obj:IsA("StringValue") and #obj.Value > 0 then return true end
+        end
+    end
+
+    return false
+end
+
+local function guiSaysTutorial()
+    local pg = LP:FindFirstChild("PlayerGui")
+    if not pg then return false end
+    local ok, desc = pcall(function() return pg:GetDescendants() end)
+    if not ok or not desc then return false end
+    local n = 0
+    for _, inst in ipairs(desc) do
+        n = n + 1
+        if n > 600 then break end
+        if inst:IsA("ScreenGui") and inst.Enabled then
+            local nm = string.lower(inst.Name)
+            for _, k in ipairs(TUTORIAL_KEYS) do
+                if string.find(nm, k, 1, true) then return true end
+            end
+        end
+    end
+    return false
+end
+
+local function inTutorial()
+    if not State or not State.tutorialGuard then return false end
+    if attrSaysTutorial() then return true end
+    if guiSaysTutorial() then return true end
+    return false
+end
+
+-- ============================================================
 -- REMOTE DISCOVERY
 -- ============================================================
 local SUMMON_KEYS = { "summon", "roll", "spin", "gacha", "pull", "wish", "hatch", "egg", "draw", "banner" }
@@ -162,7 +250,9 @@ local function collectRemotes()
             for _, inst in ipairs(descendants) do
                 n = n + 1
                 if n > CONFIG.scanCap then break end
-                if isRemote(inst) then list[#list + 1] = inst end
+                if isRemote(inst) and not pathHasTutorial(inst) then
+                    list[#list + 1] = inst
+                end
             end
         end
     end
@@ -210,10 +300,13 @@ end
 -- STATE
 -- ============================================================
 local State = {
-    summon = { on = false, reroll = false, remote = nil, lastArgs = nil, hit = false, seen = 0 },
-    drop   = { on = false, reroll = false, remote = nil, lastArgs = nil, hit = false, seen = 0 },
+    summon = { on = false, reroll = false, armed = false, remote = nil, lastArgs = nil, hit = false, seen = 0 },
+    drop   = { on = false, reroll = false, armed = false, remote = nil, lastArgs = nil, hit = false, seen = 0 },
     minTier = 4,
     busy = false,
+    tutorialGuard = true,
+    tutorialLockedUntil = 0,
+    guardTripped = 0,
 }
 
 local UI = {}
@@ -246,31 +339,30 @@ end
 -- ============================================================
 local MULT_KEYS = { "luck", "boost", "chance", "rate", "multiplier", "bonus" }
 
+-- only named multiplier keys are touched.
+-- bare numbers are left alone: stage indices, player ids and
+-- tutorial progress all arrive as plain numbers.
 local function spoofArgs(args)
     local out = {}
     for i = 1, #args do out[i] = args[i] end
 
     for i = 1, #out do
         local v = out[i]
-        local t = typeof(v)
-
-        if t == "table" then
+        if typeof(v) == "table" then
             local copy = {}
+            local touched = false
             for k, val in pairs(v) do copy[k] = val end
+
             for k, val in pairs(copy) do
                 if typeof(k) == "string"
                     and nameMatches(k, MULT_KEYS)
                     and typeof(val) == "number" then
                     copy[k] = 100
+                    touched = true
                 end
             end
-            out[i] = copy
 
-        elseif t == "number" then
-            -- non-integer in (0,2) smells like a multiplier; counts stay untouched
-            if v > 0 and v < 2 and v % 1 ~= 0 then
-                out[i] = 100
-            end
+            if touched then out[i] = copy end
         end
     end
 
@@ -286,9 +378,19 @@ local namecallLive = false
 local function kindOf(inst)
     if not inst or typeof(inst) ~= "Instance" then return nil end
     if not isRemote(inst) then return nil end
+    if pathHasTutorial(inst) then return nil end
+    if nameMatches(inst.Name, TUTORIAL_KEYS) then return nil end
     if nameMatches(inst.Name, SUMMON_KEYS) then return "summon" end
     if nameMatches(inst.Name, DROP_KEYS) then return "drop" end
     return nil
+end
+
+local function tripGuard(reason)
+    State.guardTripped = State.guardTripped + 1
+    State.tutorialLockedUntil = os.clock() + CONFIG.tutorialCooldown
+    State.summon.armed = false
+    State.drop.armed = false
+    log("guard · " .. reason, C.warn)
 end
 
 local function installNamecall()
@@ -301,11 +403,23 @@ local function installNamecall()
 
             if not callerOk and (method == "FireServer" or method == "InvokeServer") then
                 local kind = kindOf(self)
+
                 if kind and State[kind] and State[kind].on then
                     local args = { ... }
+
+                    -- no args means a state ping, not a roll. leave it be.
+                    if #args == 0 then
+                        return oldNamecall(self, ...)
+                    end
+
+                    if inTutorial() or os.clock() < State.tutorialLockedUntil then
+                        return oldNamecall(self, ...)
+                    end
+
                     local spoofed = spoofArgs(args)
                     State[kind].lastArgs = spoofed
                     State[kind].remote = self
+                    State[kind].armed = true
                     return oldNamecall(self, table.unpack(spoofed))
                 end
             end
@@ -363,6 +477,10 @@ local function startReroll(kind)
     if State.busy then return end
     local st = State[kind]
     if not st or not st.on or not st.reroll then return end
+    if not st.armed or not st.lastArgs then
+        log(kind .. " · fire once manually first", C.warn)
+        return
+    end
 
     State.busy = true
     st.hit = false
@@ -371,6 +489,11 @@ local function startReroll(kind)
         local iterations = 0
 
         while st.on and st.reroll do
+            if inTutorial() then
+                tripGuard(kind .. " tutorial")
+                break
+            end
+
             iterations = iterations + 1
             if iterations > CONFIG.rerollMax then
                 log(kind .. " · ceiling reached", C.sub)
@@ -385,8 +508,10 @@ local function startReroll(kind)
 
             local remote = st.remote
             if not remote or not remote.Parent then break end
+            if pathHasTutorial(remote) then break end
 
             local args = st.lastArgs or {}
+            if #args == 0 then break end
 
             local ok = pcall(function()
                 if remote:IsA("RemoteFunction") then
@@ -464,7 +589,6 @@ local main = new("Frame", {
 corner(main, 14)
 stroke(main, C.stroke, 1)
 
--- title bar
 local bar = new("Frame", {
     Size = UDim2.new(1, 0, 0, 44),
     BackgroundColor3 = C.bar,
@@ -532,12 +656,10 @@ local function barButton(xoff, label, cb)
     return b
 end
 
--- top-right: minimize then close
 local minBtn = barButton(-62, "–", function() end)
 local closeBtn = barButton(-34, "×", function() end)
-closeBtn.TextColor3 = Color3.fromRGB(255, 130, 130)
+closeBtn.TextColor3 = C.warn
 
--- body
 local body = new("ScrollingFrame", {
     Position = UDim2.new(0, 0, 0, 48),
     Size = UDim2.new(1, 0, 1, -54),
@@ -589,7 +711,7 @@ local function section(title)
     return f
 end
 
-local function toggleRow(parent, label, sublabel, onChange)
+local function toggleRow(parent, label, sublabel, onChange, startOn)
     local row = new("Frame", {
         Size = UDim2.new(1, 0, 0, 38),
         BackgroundColor3 = C.panel,
@@ -648,18 +770,27 @@ local function toggleRow(parent, label, sublabel, onChange)
 
     local value = false
 
-    local function set(v, silent)
-        value = v
+    local function paint(v)
         TweenService:Create(track, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
             BackgroundColor3 = v and C.accent or C.off,
         }):Play()
         TweenService:Create(knob, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
             Position = v and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8),
         }):Play()
+    end
+
+    local function set(v, silent)
+        value = v
+        paint(v)
         if not silent and onChange then onChange(v) end
     end
 
     hit.MouseButton1Click:Connect(function() set(not value) end)
+
+    if startOn then
+        value = true
+        paint(true)
+    end
 
     return set
 end
@@ -705,6 +836,7 @@ UI.setSummon = toggleRow(sSummon, "100% Luck · Summons", "spoof args + gate res
         end
     else
         State.summon.reroll = false
+        State.summon.armed = false
         if UI.setSummonReroll then UI.setSummonReroll(false, true) end
     end
 end)
@@ -723,6 +855,7 @@ UI.setDrop = toggleRow(sDrop, "100% Luck · Item Drops", "spoof args + gate resu
         end
     else
         State.drop.reroll = false
+        State.drop.armed = false
         if UI.setDropReroll then UI.setDropReroll(false, true) end
     end
 end)
@@ -794,6 +927,19 @@ UI.setDropReroll = toggleRow(sReroll, "Drop reroll", "re-fire until filter hits"
     if v and State.drop.on then startReroll("drop") end
 end)
 
+local sGuard = section("Guard")
+
+UI.setGuard = toggleRow(sGuard, "Tutorial guard", "block intro remotes + states", function(v)
+    State.tutorialGuard = v
+    if v then
+        log("guard · on", C.accent2)
+    else
+        log("guard · off, watch the tutorial", C.warn)
+    end
+end, true)
+
+UI.guardStat = infoRow(sGuard, "guardStat", "tutorial · clear")
+
 local sLog = section("Status")
 
 local logFrame = new("Frame", {
@@ -835,7 +981,7 @@ new("TextLabel", {
     Size = UDim2.new(1, 0, 0, 14),
     BackgroundTransparency = 1,
     Font = Enum.Font.Gotham,
-    Text = "v1.1 · delta · graphite",
+    Text = "v1.2 · delta · tutorial guard",
     TextColor3 = C.sub,
     TextSize = 9,
     LayoutOrder = nextOrder(),
@@ -918,7 +1064,6 @@ local function setMinimized(v)
     floatGlow.Visible = v
 
     if v then
-        -- drop the orb where the window's top-right sat
         local abs = main.AbsolutePosition
         floatBtn.Position = UDim2.new(0, math.clamp(abs.X + UI_W - FLOAT_SIZE, 4, vp.X - FLOAT_SIZE - 4),
                                       0, math.clamp(abs.Y, 4, vp.Y - FLOAT_SIZE - 4))
@@ -938,11 +1083,12 @@ closeBtn.MouseButton1Click:Connect(function()
     State.drop.on = false
     State.summon.reroll = false
     State.drop.reroll = false
+    State.summon.armed = false
+    State.drop.armed = false
     removeNamecall()
     gui:Destroy()
 end)
 
--- floating drag + tap
 do
     local dragging, dragStart, startPos, moved = false, nil, nil, 0
 
@@ -990,13 +1136,32 @@ if not bootRemotes.summon and not bootRemotes.drop then
     log("no remotes matched", C.sub)
 end
 
+-- guard watcher: keeps the status row honest, drops lock when clear
 task.spawn(function()
     local ticks = 0
-    while gui.Parent and ticks < 240 do
+    while gui.Parent and ticks < 2400 do
         ticks = ticks + 1
+
+        if State.tutorialGuard then
+            local busyTutorial = inTutorial()
+            if UI.guardStat then
+                if busyTutorial then
+                    UI.guardStat.Text = "tutorial · active, holding"
+                    UI.guardStat.TextColor3 = C.warn
+                elseif State.guardTripped > 0 then
+                    UI.guardStat.Text = string.format("tutorial · clear (%d trips)", State.guardTripped)
+                    UI.guardStat.TextColor3 = C.accent2
+                else
+                    UI.guardStat.Text = "tutorial · clear"
+                    UI.guardStat.TextColor3 = C.sub
+                end
+            end
+        end
+
         if State.summon.on or State.drop.on then
             pcall(rehookAll)
         end
-        task.wait(5)
+
+        task.wait(2)
     end
 end)
