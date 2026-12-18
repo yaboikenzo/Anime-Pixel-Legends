@@ -1,6 +1,6 @@
 --[[
     Anime Pixel Legends · Luck Suite
-    Delta Executor (Android) · light purple UI
+    Delta Executor (Android) · graphite UI
     -- olliE bench build
 ]]
 
@@ -28,28 +28,30 @@ local UserInputService  = game:GetService("UserInputService")
 local LP = Players.LocalPlayer
 while not LP do task.wait(0.2); LP = Players.LocalPlayer end
 
-local cloneref      = cloneref or function(o) return o end
-local newcclosure   = newcclosure or function(f) return f end
-local hookfunction_ = hookfunction
+local cloneref        = cloneref or function(o) return o end
+local newcclosure     = newcclosure or function(f) return f end
+local hookfunction_   = hookfunction
 local getconnections_ = getconnections
 local hookmetamethod_ = hookmetamethod
 local getnamecallmethod_ = getnamecallmethod
-local checkcaller_  = checkcaller
+local checkcaller_    = checkcaller
 
 -- ============================================================
--- PALETTE
+-- PALETTE · dark slate / graphite + high-contrast accent
 -- ============================================================
 local C = {
-    bg      = Color3.fromRGB(245, 242, 255),
-    panel   = Color3.fromRGB(234, 228, 255),
-    panel2  = Color3.fromRGB(225, 217, 252),
-    accent  = Color3.fromRGB(167, 139, 250),
-    accent2 = Color3.fromRGB(139, 108, 232),
-    text    = Color3.fromRGB(45, 36, 68),
-    sub     = Color3.fromRGB(126, 112, 165),
-    stroke  = Color3.fromRGB(203, 190, 244),
-    off     = Color3.fromRGB(213, 204, 240),
+    bg      = Color3.fromRGB(20, 22, 26),
+    panel   = Color3.fromRGB(27, 31, 38),
+    panel2  = Color3.fromRGB(35, 40, 51),
+    bar     = Color3.fromRGB(30, 35, 43),
+    text    = Color3.fromRGB(232, 235, 242),
+    sub     = Color3.fromRGB(138, 147, 166),
+    stroke  = Color3.fromRGB(46, 53, 66),
+    accent  = Color3.fromRGB(139, 123, 255),
+    accent2 = Color3.fromRGB(94, 234, 212),
+    off     = Color3.fromRGB(42, 48, 59),
     knob    = Color3.fromRGB(255, 255, 255),
+    hit     = Color3.fromRGB(255, 196, 92),
 }
 
 -- ============================================================
@@ -212,14 +214,11 @@ local State = {
     drop   = { on = false, reroll = false, remote = nil, lastArgs = nil, hit = false, seen = 0 },
     minTier = 4,
     busy = false,
-    logLines = {},
 }
 
 local UI = {}
 
 local function log(msg, col)
-    table.insert(State.logLines, 1, { text = msg, color = col or C.sub })
-    while #State.logLines > 4 do table.remove(State.logLines) end
     if UI.log then UI.log(msg, col) end
 end
 
@@ -234,7 +233,7 @@ local function capture(kind, payload)
 
     if rank >= State.minTier then
         st.hit = true
-        log(string.format("%s · %s (%d)", kind, label, rank), C.accent2)
+        log(string.format("%s · %s (%d)", kind, label, rank), C.hit)
     end
 
     if UI[("count_" .. kind)] then
@@ -407,6 +406,20 @@ local function startReroll(kind)
 end
 
 -- ============================================================
+-- RESPONSIVE DIMENSIONS
+-- ============================================================
+local vp = Vector2.new(400, 700)
+do
+    local cam = workspace.CurrentCamera
+    if cam and cam.ViewportSize then vp = cam.ViewportSize end
+end
+
+local UI_W = math.clamp(math.floor(vp.X * 0.86), 300, 340)
+local UI_H = math.clamp(math.floor(vp.Y * 0.55), 300, 380)
+
+local BASE_POS = UDim2.new(0.5, -math.floor(UI_W / 2), 0.5, -math.floor(UI_H / 2))
+
+-- ============================================================
 -- UI BUILD
 -- ============================================================
 local gui
@@ -433,19 +446,18 @@ do
     }, parent)
 end
 
--- shadow + main
 local shadow = new("Frame", {
-    Size = UDim2.new(0, 320, 0, 440),
-    Position = UDim2.new(0.5, -160, 0.5, -214),
-    BackgroundColor3 = C.accent2,
-    BackgroundTransparency = 0.75,
+    Size = UDim2.new(0, UI_W, 0, UI_H),
+    Position = UDim2.new(BASE_POS.X.Scale, BASE_POS.X.Offset + 4, BASE_POS.Y.Scale, BASE_POS.Y.Offset + 6),
+    BackgroundColor3 = C.accent,
+    BackgroundTransparency = 0.85,
     BorderSizePixel = 0,
 }, gui)
 corner(shadow, 16)
 
 local main = new("Frame", {
-    Size = UDim2.new(0, 320, 0, 440),
-    Position = UDim2.new(0.5, -160, 0.5, -220),
+    Size = UDim2.new(0, UI_W, 0, UI_H),
+    Position = BASE_POS,
     BackgroundColor3 = C.bg,
     BorderSizePixel = 0,
 }, gui)
@@ -454,29 +466,29 @@ stroke(main, C.stroke, 1)
 
 -- title bar
 local bar = new("Frame", {
-    Size = UDim2.new(1, 0, 0, 46),
-    BackgroundColor3 = C.panel,
+    Size = UDim2.new(1, 0, 0, 44),
+    BackgroundColor3 = C.bar,
     BorderSizePixel = 0,
 }, main)
 corner(bar, 14)
 
-local barMask = new("Frame", {
+new("Frame", {
     Size = UDim2.new(1, 0, 0, 20),
     Position = UDim2.new(0, 0, 1, -20),
-    BackgroundColor3 = C.panel,
+    BackgroundColor3 = C.bar,
     BorderSizePixel = 0,
 }, bar)
 
-local accentLine = new("Frame", {
-    Size = UDim2.new(1, 0, 0, 3),
+new("Frame", {
+    Size = UDim2.new(1, 0, 0, 2),
     BackgroundColor3 = C.accent,
     BorderSizePixel = 0,
 }, bar)
 
 new("TextLabel", {
     BackgroundTransparency = 1,
-    Position = UDim2.new(0, 14, 0, 8),
-    Size = UDim2.new(1, -90, 0, 18),
+    Position = UDim2.new(0, 14, 0, 7),
+    Size = UDim2.new(1, -100, 0, 17),
     Font = Enum.Font.GothamBold,
     Text = "LUCK SUITE",
     TextColor3 = C.text,
@@ -486,18 +498,18 @@ new("TextLabel", {
 
 new("TextLabel", {
     BackgroundTransparency = 1,
-    Position = UDim2.new(0, 14, 0, 25),
-    Size = UDim2.new(1, -90, 0, 14),
+    Position = UDim2.new(0, 14, 0, 24),
+    Size = UDim2.new(1, -100, 0, 13),
     Font = Enum.Font.GothamMedium,
     Text = "anime pixel legends",
     TextColor3 = C.sub,
-    TextSize = 11,
+    TextSize = 10,
     TextXAlignment = Enum.TextXAlignment.Left,
 }, bar)
 
 local function barButton(xoff, label, cb)
     local b = new("TextButton", {
-        Position = UDim2.new(1, xoff, 0, 12),
+        Position = UDim2.new(1, xoff, 0, 11),
         Size = UDim2.new(0, 22, 0, 22),
         BackgroundColor3 = C.panel2,
         BorderSizePixel = 0,
@@ -506,22 +518,36 @@ local function barButton(xoff, label, cb)
         Text = label,
         TextColor3 = C.text,
         TextSize = 14,
+        ZIndex = 3,
     }, bar)
     corner(b, 7)
+    stroke(b, C.stroke, 1)
+    b.MouseEnter:Connect(function()
+        TweenService:Create(b, TweenInfo.new(0.12), { BackgroundColor3 = C.panel }):Play()
+    end)
+    b.MouseLeave:Connect(function()
+        TweenService:Create(b, TweenInfo.new(0.12), { BackgroundColor3 = C.panel2 }):Play()
+    end)
     b.MouseButton1Click:Connect(cb)
     return b
 end
 
+-- top-right: minimize then close
+local minBtn = barButton(-62, "–", function() end)
+local closeBtn = barButton(-34, "×", function() end)
+closeBtn.TextColor3 = Color3.fromRGB(255, 130, 130)
+
 -- body
 local body = new("ScrollingFrame", {
-    Position = UDim2.new(0, 0, 0, 50),
-    Size = UDim2.new(1, 0, 1, -56),
+    Position = UDim2.new(0, 0, 0, 48),
+    Size = UDim2.new(1, 0, 1, -54),
     BackgroundTransparency = 1,
     BorderSizePixel = 0,
     ScrollBarThickness = 3,
     ScrollBarImageColor3 = C.accent,
     CanvasSize = UDim2.new(0, 0, 0, 0),
     AutomaticCanvasSize = Enum.AutomaticSize.Y,
+    ScrollingDirection = Enum.ScrollingDirection.Y,
 }, main)
 
 local content = new("Frame", {
@@ -550,7 +576,7 @@ local function section(title)
     new("UIListLayout", { Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder }, f)
 
     new("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 14),
+        Size = UDim2.new(1, 0, 0, 13),
         BackgroundTransparency = 1,
         Font = Enum.Font.GothamBold,
         Text = string.upper(title),
@@ -571,6 +597,7 @@ local function toggleRow(parent, label, sublabel, onChange)
         LayoutOrder = nextOrder(),
     }, parent)
     corner(row, 9)
+    stroke(row, C.stroke, 1)
 
     new("TextLabel", {
         BackgroundTransparency = 1,
@@ -639,9 +666,9 @@ end
 
 local function infoRow(parent, key, text)
     local row = new("Frame", {
-        Size = UDim2.new(1, 0, 0, 26),
+        Size = UDim2.new(1, 0, 0, 24),
         BackgroundColor3 = C.panel,
-        BackgroundTransparency = 0.35,
+        BackgroundTransparency = 0.4,
         BorderSizePixel = 0,
         LayoutOrder = nextOrder(),
     }, parent)
@@ -710,6 +737,7 @@ local filterRow = new("Frame", {
     LayoutOrder = nextOrder(),
 }, sFilter)
 corner(filterRow, 9)
+stroke(filterRow, C.stroke, 1)
 
 new("TextLabel", {
     BackgroundTransparency = 1,
@@ -750,6 +778,7 @@ for i, spec in ipairs({ { "-", -1 }, { "+", 1 } }) do
         TextSize = 14,
     }, filterRow)
     corner(b, 7)
+    stroke(b, C.stroke, 1)
     b.MouseButton1Click:Connect(function() tierStep(spec[2]) end)
 end
 
@@ -768,9 +797,9 @@ end)
 local sLog = section("Status")
 
 local logFrame = new("Frame", {
-    Size = UDim2.new(1, 0, 0, 62),
+    Size = UDim2.new(1, 0, 0, 58),
     BackgroundColor3 = C.panel,
-    BackgroundTransparency = 0.35,
+    BackgroundTransparency = 0.4,
     BorderSizePixel = 0,
     LayoutOrder = nextOrder(),
 }, sLog)
@@ -782,7 +811,7 @@ new("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingTop = UDim.new(0, 6) },
 local logLabels = {}
 for i = 1, 4 do
     logLabels[i] = new("TextLabel", {
-        Size = UDim2.new(1, -14, 0, 12),
+        Size = UDim2.new(1, -14, 0, 11),
         BackgroundTransparency = 1,
         Font = Enum.Font.Gotham,
         Text = "",
@@ -802,29 +831,29 @@ function UI.log(msg, col)
     logLabels[1].TextColor3 = col or C.sub
 end
 
--- footer
-local footer = new("TextLabel", {
-    Size = UDim2.new(1, 0, 0, 16),
+new("TextLabel", {
+    Size = UDim2.new(1, 0, 0, 14),
     BackgroundTransparency = 1,
     Font = Enum.Font.Gotham,
-    Text = "v1.0 · delta",
+    Text = "v1.1 · delta · graphite",
     TextColor3 = C.sub,
     TextSize = 9,
     LayoutOrder = nextOrder(),
 }, content)
 
 -- ============================================================
--- DRAG
+-- DRAG (window)
 -- ============================================================
 do
-    local dragging, dragStart, startPos = false, nil, nil
+    local dragging, dragStart, startMain, startShadow = false, nil, nil, nil
 
     bar.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1
             or input.UserInputType == Enum.UserInputType.Touch then
             dragging = true
             dragStart = input.Position
-            startPos = main.Position
+            startMain = main.Position
+            startShadow = shadow.Position
             input.Changed:Connect(function()
                 if input.UserInputState == Enum.UserInputState.End then dragging = false end
             end)
@@ -836,29 +865,75 @@ do
             or input.UserInputType == Enum.UserInputType.Touch) then
             local delta = input.Position - dragStart
             main.Position = UDim2.new(
-                startPos.X.Scale, startPos.X.Offset + delta.X,
-                startPos.Y.Scale, startPos.Y.Offset + delta.Y
+                startMain.X.Scale, startMain.X.Offset + delta.X,
+                startMain.Y.Scale, startMain.Y.Offset + delta.Y
+            )
+            shadow.Position = UDim2.new(
+                startShadow.X.Scale, startShadow.X.Offset + delta.X,
+                startShadow.Y.Scale, startShadow.Y.Offset + delta.Y
             )
         end
     end)
 end
 
 -- ============================================================
--- MINIMIZE / CLOSE
+-- FLOATING RESTORE BUTTON
 -- ============================================================
+local FLOAT_SIZE = 52
+
+local floatBtn = new("TextButton", {
+    Size = UDim2.new(0, FLOAT_SIZE, 0, FLOAT_SIZE),
+    Position = UDim2.new(0.5, -math.floor(FLOAT_SIZE / 2), 0.5, -math.floor(FLOAT_SIZE / 2)),
+    BackgroundColor3 = C.bar,
+    BorderSizePixel = 0,
+    AutoButtonColor = false,
+    Font = Enum.Font.GothamBold,
+    Text = "✦",
+    TextColor3 = C.accent,
+    TextSize = 22,
+    Visible = false,
+    ZIndex = 10,
+}, gui)
+corner(floatBtn, FLOAT_SIZE / 2)
+stroke(floatBtn, C.accent, 2)
+
+local floatGlow = new("Frame", {
+    Size = UDim2.new(0, FLOAT_SIZE + 10, 0, FLOAT_SIZE + 10),
+    Position = UDim2.new(0, -5, 0, -5),
+    BackgroundColor3 = C.accent,
+    BackgroundTransparency = 0.85,
+    BorderSizePixel = 0,
+    Visible = false,
+    ZIndex = 9,
+}, floatBtn)
+corner(floatGlow, (FLOAT_SIZE + 10) / 2)
+
 local minimized = false
-barButton(-64, "–", function()
-    minimized = not minimized
-    body.Visible = not minimized
-    TweenService:Create(main, TweenInfo.new(0.18), {
-        Size = minimized and UDim2.new(0, 320, 0, 46) or UDim2.new(0, 320, 0, 440),
-    }):Play()
-    TweenService:Create(shadow, TweenInfo.new(0.18), {
-        Size = minimized and UDim2.new(0, 320, 0, 46) or UDim2.new(0, 320, 0, 440),
-    }):Play()
+
+local function setMinimized(v)
+    minimized = v
+    main.Visible = not v
+    shadow.Visible = not v
+    floatBtn.Visible = v
+    floatGlow.Visible = v
+
+    if v then
+        -- drop the orb where the window's top-right sat
+        local abs = main.AbsolutePosition
+        floatBtn.Position = UDim2.new(0, math.clamp(abs.X + UI_W - FLOAT_SIZE, 4, vp.X - FLOAT_SIZE - 4),
+                                      0, math.clamp(abs.Y, 4, vp.Y - FLOAT_SIZE - 4))
+        floatBtn.Size = UDim2.new(0, 0, 0, 0)
+        TweenService:Create(floatBtn, TweenInfo.new(0.16, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+            Size = UDim2.new(0, FLOAT_SIZE, 0, FLOAT_SIZE),
+        }):Play()
+    end
+end
+
+minBtn.MouseButton1Click:Connect(function()
+    setMinimized(not minimized)
 end)
 
-barButton(-36, "×", function()
+closeBtn.MouseButton1Click:Connect(function()
     State.summon.on = false
     State.drop.on = false
     State.summon.reroll = false
@@ -866,6 +941,39 @@ barButton(-36, "×", function()
     removeNamecall()
     gui:Destroy()
 end)
+
+-- floating drag + tap
+do
+    local dragging, dragStart, startPos, moved = false, nil, nil, 0
+
+    floatBtn.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            moved = 0
+            dragStart = input.Position
+            startPos = floatBtn.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                    if moved < 8 then setMinimized(false) end
+                end
+            end)
+        end
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - dragStart
+            moved = math.abs(delta.X) + math.abs(delta.Y)
+            floatBtn.Position = UDim2.new(
+                0, math.clamp(startPos.X.Offset + delta.X, 4, vp.X - FLOAT_SIZE - 4),
+                0, math.clamp(startPos.Y.Offset + delta.Y, 4, vp.Y - FLOAT_SIZE - 4)
+            )
+        end
+    end)
+end
 
 -- ============================================================
 -- BOOT
@@ -882,7 +990,6 @@ if not bootRemotes.summon and not bootRemotes.drop then
     log("no remotes matched", C.sub)
 end
 
--- light watcher: re-hook new connections while toggles are on
 task.spawn(function()
     local ticks = 0
     while gui.Parent and ticks < 240 do
